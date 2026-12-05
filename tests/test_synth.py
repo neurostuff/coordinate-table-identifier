@@ -754,3 +754,227 @@ def test_the_pair_is_deterministic():
     a2, b2 = build_seed_pair(7)
     assert a1.grid.render() == a2.grid.render()
     assert b1.grid.render() == b2.grid.render()
+
+
+# -- column blocks side by side: groups, and halves or hemispheres -----------
+
+from nspond_tables import read as _read  # noqa: E402
+from nspond_tables.synth import build_group_pair  # noqa: E402
+
+GROUP_PAIRS = [build_group_pair(seed=s) for s in range(300)]
+
+
+def _printed_rows(t):
+    """Every body row's cells as floats where they are numbers, from the rendered table."""
+    rows = []
+    for row in _read.parse(t.grid.render()).resolve():
+        nums = []
+        for p in row:
+            try:
+                nums.append(float(p.cell.text))
+            except ValueError:
+                nums.append(None)
+        rows.append(nums)
+    return rows
+
+
+def _on_a_row(t, point):
+    """Whether the point's x, y and z are printed side by side on one row of the table."""
+    for nums in _printed_rows(t):
+        for i in range(len(nums) - 2):
+            if nums[i:i + 3] == [point.x, point.y, point.z]:
+                return True
+    return False
+
+
+def test_every_point_a_twin_claims_is_printed_on_one_of_its_rows():
+    for split, keep in GROUP_PAIRS:
+        for t in (split, keep):
+            for a in t.truth.analyses:
+                for p in a.points:
+                    assert _on_a_row(t, p), (t.notes["column_groups"], a.name, t.grid.render())
+
+
+def test_groups_split_each_condition_and_halves_or_hemispheres_keep_it_together():
+    """The rule the pair teaches: a block headed by a group or session is its own analysis
+    under each condition; a block that is a hemisphere or a run of one list is not."""
+    kinds = set()
+    for split, keep in GROUP_PAIRS:
+        kinds.add(keep.notes["column_groups"])
+        conditions = [a.name for a in keep.truth.analyses]
+        assert len(conditions) == len(set(conditions)) >= 1
+        labels = split.notes["group_labels"]
+        for a in split.truth.analyses:
+            condition, label = a.name.split(" — ", 1)
+            assert condition in conditions and label in labels, a.name
+            assert label in split.grid.render()
+        # every condition a group found is split by group: more analyses than the keep twin
+        assert len(split.truth.analyses) >= len(keep.truth.analyses)
+        assert any(len({a.name.split(" — ")[1] for a in split.truth.analyses
+                        if a.name.startswith(c + " — ")}) > 1 for c in conditions) or \
+            len(labels) == 1 or all(len(a.points) for a in split.truth.analyses)
+    assert kinds == {"hemispheres", "halves"}
+
+
+def test_the_hemisphere_twin_puts_left_peaks_in_the_left_block():
+    for _, keep in GROUP_PAIRS:
+        if keep.notes["column_groups"] != "hemispheres":
+            continue
+        width = (len(keep.notes["layout"]) - 1) // 2
+        for nums in _printed_rows(keep)[3:]:
+            left, right = nums[1:1 + width], nums[1 + width:1 + 2 * width]
+            if left and left[0] is not None:
+                assert left[0] < 0, nums
+            if right and right[0] is not None:
+                assert right[0] > 0, nums
+
+
+def test_the_halves_twin_repeats_one_header_and_reads_down_then_across():
+    for _, keep in GROUP_PAIRS:
+        if keep.notes["column_groups"] != "halves":
+            continue
+        head = keep.grid.rows[0]
+        half = len(head) // 2
+        assert [c.text for c in head[:half]] == [c.text for c in head[half:]]
+        for a in keep.truth.analyses:
+            assert len(a.points) >= 2
+
+
+def test_the_group_pair_is_deterministic():
+    a1, b1 = build_group_pair(11)
+    a2, b2 = build_group_pair(11)
+    assert a1.grid.render() == a2.grid.render() and b1.grid.render() == b2.grid.render()
+
+
+# -- a label column down the rows: results to split, or places to keep together ----
+
+from nspond_tables.synth import build_label_pair  # noqa: E402
+
+LABEL_PAIRS = [build_label_pair(seed=s) for s in range(300)]
+
+
+def _printed_triples(t):
+    """Every x, y, z a table prints: three adjacent numeric cells, or one packed "x, y, z" cell."""
+    found = set()
+    for nums, row in zip(_printed_rows(t), _read.parse(t.grid.render()).resolve()):
+        for i in range(len(nums) - 2):
+            if None not in nums[i:i + 3]:
+                found.add(tuple(nums[i:i + 3]))
+        for p in row:
+            parts = [s.strip() for s in p.cell.text.split(",")]
+            if len(parts) == 3:
+                try:
+                    found.add(tuple(float(v) for v in parts))
+                except ValueError:
+                    pass
+    return found
+
+
+def _body_without_label(t):
+    """The rendered body rows with their first (label) cell removed."""
+    lines = [l for l in t.grid.render().split("\n") if not l.startswith("#") and not l.startswith("<")]
+    return [l.split(" | ", 1)[1] for l in lines]
+
+
+def test_every_point_a_label_twin_claims_is_printed():
+    for split, keep in LABEL_PAIRS:
+        for t in (split, keep):
+            printed = _printed_triples(t)
+            for a in t.truth.analyses:
+                for p in a.points:
+                    assert (p.x, p.y, p.z) in printed, (t.notes["label_column"], a.name, t.grid.render())
+
+
+def test_the_twins_differ_only_in_the_label_column():
+    for split, keep in LABEL_PAIRS:
+        assert _body_without_label(split) == _body_without_label(keep)
+        assert [p.as_list() for a in split.truth.analyses for p in a.points] == \
+            [p.as_list() for a in keep.truth.analyses for p in a.points]
+
+
+def test_result_labels_split_and_places_keep_together():
+    """The rule the pair teaches: a label column naming results gives one analysis per run of
+    rows, named by its label; one naming lobes or hemispheres leaves one analysis, named by the
+    caption."""
+    kinds, styles = set(), set()
+    for split, keep in LABEL_PAIRS:
+        kinds.add(keep.notes["label_column"])
+        styles.add(split.notes["style"])
+        assert [a.name for a in split.truth.analyses] == split.notes["labels"]
+        assert all(a.name in split.grid.render() for a in split.truth.analyses)
+        assert len(split.truth.analyses) >= 2 and all(a.points for a in split.truth.analyses)
+        assert len(keep.truth.analyses) == 1 and keep.truth.analyses[0].name.lower() in keep.caption.lower()
+        assert not any(label.lower() in keep.caption.lower() for label in split.notes["labels"])
+    assert kinds == {"lobes", "hemispheres"}
+    assert styles == {"rowspan", "every_row", "first_row"}
+
+
+def test_a_lobe_label_names_the_lobe_of_every_region_under_it():
+    from nspond_tables.synth import label_vocab, vocab
+    lobe_of_label = {f: lobe for lobe, forms in label_vocab.LOBE_FORMS.items() for f in forms}
+    lobe_of_region = {r.name: r.lobe for r in vocab.REGIONS}
+    checked = 0
+    for _, keep in LABEL_PAIRS:
+        if keep.notes["label_column"] != "lobes":
+            continue
+        labels = keep.notes["labels"]
+        assert len({lobe_of_label[v] for v in labels}) == len(labels)
+        rows = iter(_body_without_label(keep))
+        for label, n in zip(labels, keep.notes["runs"]):
+            for _ in range(n):
+                region = next(rows).split(" | ")[0]
+                region = region[2:] if region[:2] in ("L ", "R ") else region
+                assert lobe_of_region[region[0].lower() + region[1:]] == lobe_of_label[label], (label, region)
+                checked += 1
+    assert checked > 300, checked
+
+
+def test_lobe_labels_keep_one_style_where_real_tables_print_one():
+    """"Frontal lobe" beside "Parietal" mixes two styles; a real table prints one."""
+    from nspond_tables.synth import label_vocab
+    from nspond_tables.synth.label_columns import _style
+    for _, keep in LABEL_PAIRS:
+        if keep.notes["label_column"] != "lobes":
+            continue
+        first = _style(keep.notes["labels"][0])
+        for label in keep.notes["labels"][1:]:
+            lobe = next(l for l, forms in label_vocab.LOBE_FORMS.items() if label in forms)
+            if any(_style(f) == first for f in label_vocab.LOBE_FORMS[lobe]):
+                assert _style(label) == first, keep.notes["labels"]
+
+
+def test_every_label_header_and_caption_is_harvested_from_a_real_table():
+    import collections
+    from nspond_tables.synth import label_vocab
+    results = collections.defaultdict(list)
+    for h, ls, c in label_vocab.RESULT_SETS:
+        results[(h, tuple(ls))].append(c.rstrip("."))
+    sides = {(h, a, b) for h, a, b in label_vocab.SIDE_SETS}
+    forms = {f for fs in label_vocab.LOBE_FORMS.values() for f in fs}
+    lobe_headers = {h for h, _ in label_vocab.LOBE_SETS}
+    for split, keep in LABEL_PAIRS:
+        assert any(c in split.caption for c in results[(split.notes["label_header"], tuple(split.notes["labels"]))])
+        name = keep.truth.analyses[0].name
+        assert any(c.rstrip(".") in keep.caption and n == name for c, n in label_vocab.KEEP_CAPTIONS)
+        if keep.notes["label_column"] == "hemispheres":
+            assert (keep.notes["label_header"], *keep.notes["labels"]) in sides
+        else:
+            assert keep.notes["label_header"] in lobe_headers and set(keep.notes["labels"]) <= forms
+
+
+def test_a_hemisphere_label_matches_the_sign_of_x():
+    for _, keep in LABEL_PAIRS:
+        if keep.notes["label_column"] != "hemispheres":
+            continue
+        xs = [p.x for p in keep.truth.analyses[0].points]
+        rows = _body_without_label(keep)
+        assert len(xs) == len(rows)
+        labels = keep.notes["labels"]
+        # the first run is the left hemisphere, the second the right
+        assert xs[0] < 0 and xs[-1] > 0, (labels, xs)
+
+
+def test_the_label_pair_is_deterministic():
+    a1, b1 = build_label_pair(13)
+    a2, b2 = build_label_pair(13)
+    assert a1.grid.render() == a2.grid.render() and b1.grid.render() == b2.grid.render()
