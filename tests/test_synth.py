@@ -903,16 +903,15 @@ def test_result_labels_split_and_places_keep_together():
         assert [a.name for a in split.truth.analyses] == split.notes["labels"]
         assert all(a.name in split.grid.render() for a in split.truth.analyses)
         assert len(split.truth.analyses) >= 2 and all(a.points for a in split.truth.analyses)
-        assert len(keep.truth.analyses) == 1 and keep.truth.analyses[0].name in keep.caption
-        assert not any(label in keep.caption for label in split.notes["labels"])
+        assert len(keep.truth.analyses) == 1 and keep.truth.analyses[0].name.lower() in keep.caption.lower()
+        assert not any(label.lower() in keep.caption.lower() for label in split.notes["labels"])
     assert kinds == {"lobes", "hemispheres"}
     assert styles == {"rowspan", "every_row", "first_row"}
 
 
 def test_a_lobe_label_names_the_lobe_of_every_region_under_it():
-    from nspond_tables.synth import vocab
-    from nspond_tables.synth.label_columns import LOBE_NAMES
-    lobe_of_label = {n: lobe for lobe, names in LOBE_NAMES.items() for n in names}
+    from nspond_tables.synth import label_vocab, vocab
+    lobe_of_label = {f: lobe for lobe, forms in label_vocab.LOBE_FORMS.items() for f in forms}
     lobe_of_region = {r.name: r.lobe for r in vocab.REGIONS}
     checked = 0
     for _, keep in LABEL_PAIRS:
@@ -920,8 +919,6 @@ def test_a_lobe_label_names_the_lobe_of_every_region_under_it():
             continue
         labels = keep.notes["labels"]
         assert len({lobe_of_label[v] for v in labels}) == len(labels)
-        assert len({v in [n[0] for n in LOBE_NAMES.values()] for v in labels
-                     if len(LOBE_NAMES[lobe_of_label[v]]) > 1}) <= 1   # one naming style per table
         rows = iter(_body_without_label(keep))
         for label, n in zip(labels, keep.notes["runs"]):
             for _ in range(n):
@@ -930,6 +927,39 @@ def test_a_lobe_label_names_the_lobe_of_every_region_under_it():
                 assert lobe_of_region[region[0].lower() + region[1:]] == lobe_of_label[label], (label, region)
                 checked += 1
     assert checked > 300, checked
+
+
+def test_lobe_labels_keep_one_style_where_real_tables_print_one():
+    """"Frontal lobe" beside "Parietal" mixes two styles; a real table prints one."""
+    from nspond_tables.synth import label_vocab
+    from nspond_tables.synth.label_columns import _style
+    for _, keep in LABEL_PAIRS:
+        if keep.notes["label_column"] != "lobes":
+            continue
+        first = _style(keep.notes["labels"][0])
+        for label in keep.notes["labels"][1:]:
+            lobe = next(l for l, forms in label_vocab.LOBE_FORMS.items() if label in forms)
+            if any(_style(f) == first for f in label_vocab.LOBE_FORMS[lobe]):
+                assert _style(label) == first, keep.notes["labels"]
+
+
+def test_every_label_header_and_caption_is_harvested_from_a_real_table():
+    import collections
+    from nspond_tables.synth import label_vocab
+    results = collections.defaultdict(list)
+    for h, ls, c in label_vocab.RESULT_SETS:
+        results[(h, tuple(ls))].append(c.rstrip("."))
+    sides = {(h, a, b) for h, a, b in label_vocab.SIDE_SETS}
+    forms = {f for fs in label_vocab.LOBE_FORMS.values() for f in fs}
+    lobe_headers = {h for h, _ in label_vocab.LOBE_SETS}
+    for split, keep in LABEL_PAIRS:
+        assert any(c in split.caption for c in results[(split.notes["label_header"], tuple(split.notes["labels"]))])
+        name = keep.truth.analyses[0].name
+        assert any(c.rstrip(".") in keep.caption and n == name for c, n in label_vocab.KEEP_CAPTIONS)
+        if keep.notes["label_column"] == "hemispheres":
+            assert (keep.notes["label_header"], *keep.notes["labels"]) in sides
+        else:
+            assert keep.notes["label_header"] in lobe_headers and set(keep.notes["labels"]) <= forms
 
 
 def test_a_hemisphere_label_matches_the_sign_of_x():
