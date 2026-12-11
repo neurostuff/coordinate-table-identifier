@@ -17,6 +17,7 @@ What it deliberately does not do:
 
 from __future__ import annotations
 
+import collections
 import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -118,10 +119,13 @@ def triples_in(text: str) -> List[Tuple[float, float, float]]:
     # behind most of the reader's false positives: a bracket holding three
     # numbers is a coordinate, a bracket holding two -- `1.5 (0.3-7.8)`,
     # `58 (43-63)` -- is an estimate's range.
-    for m in _BRACKETED_GROUP.finditer(str(text or "")):
-        trio = one(m.group(1))
-        if trio:
-            return [trio]
+    #
+    # A cell may bracket several peaks: `(37, -6, 50) - (-42, -4, 48)` for a left and right
+    # homologue (mvi7r2dhhfmz), `3.0 (-13, 16, 1)/4.4 (15, 18, 3)` (c4fwfoqi7xex); each is one.
+    bracketed = [trio for m in _BRACKETED_GROUP.finditer(str(text or ""))
+                 for trio in [one(m.group(1))] if trio]
+    if bracketed:
+        return bracketed
 
     # A triple with a note after it: `-56 -30 28 (OP1)`, `12 -44 8 (BA 40)`.
     # The note names the region or the Brodmann area and is not part of the
@@ -436,27 +440,44 @@ def coordinate_blocks(grid: Grid) -> list[tuple[int, int]]:
     return sorted(triples + [(c, c) for c in packed])
 
 
-def block_points(row: Sequence[Placed], block: tuple[int, int]) -> List[Tuple[float, float, float]]:
+def block_points(row: Sequence[Placed], block: tuple[int, int],
+                 width: Optional[int] = None) -> List[Tuple[float, float, float]]:
     """The coordinates one body row prints in one of `coordinate_blocks`' blocks.
 
     A one-column block holds whole triples (`triples_in`); a wider one holds three cells, the x,
     y and z values, whatever columns each spans. A row that leaves any of the three empty or not
-    a number prints no point there.
+    a number prints no point there. Given the table's `width`, a row one cell short whose values
+    sit one column left is read there.
     """
     first, last = block
     if first == last:
         return [t for p in row if p.col == first and not p.cell.is_filler
                 for t in triples_in(p.cell.text)]
-    cells = [p.cell for p in row if first <= p.col <= last]
-    values = [as_number(c.text) for c in cells]
+    values = _block_values(row, first, last)
+    if width is not None and first > 0 and not _whole_point(values):
+        # A row one cell short of the table, its values one column left (tnxm67bvypkq:
+        # `Left IFG | -45 | 9 | 6 | -0.66 | ` under `| Voxels | x | y | z | r`).
+        filled = [p.col for p in row if not p.cell.is_filler and p.cell.text.strip()]
+        left = _block_values(row, first - 1, last - 1)
+        if filled and max(filled) < width - 1 and _whole_point(left):
+            values = left
     return [tuple(values)] if len(values) == 3 and None not in values else []
+
+
+def _block_values(row: Sequence[Placed], first: int, last: int) -> list:
+    return [as_number(p.cell.text) for p in row if first <= p.col <= last]
+
+
+def _whole_point(values: Sequence[Optional[float]]) -> bool:
+    return (len(values) == 3 and None not in values
+            and all(float(v).is_integer() for v in values) and in_head(values))
 
 
 def printed_points(grid: Grid) -> List[Tuple[float, float, float]]:
     """Every coordinate the table prints: each body row's points in each block, top to bottom."""
-    blocks = coordinate_blocks(grid)
+    blocks, width = coordinate_blocks(grid), grid.width()
     return [point for row in grid.body_rows() for block in blocks
-            for point in block_points(row, block)]
+            for point in block_points(row, block, width)]
 
 
 def _packs_millimetres(grid: Grid, col: int) -> bool:
@@ -509,7 +530,19 @@ def _named_triples(grid: Grid) -> set[tuple[int, int]]:
     # every block it names.
     if len(held) < len(starts) and len(moved) == len(starts):
         held = moved
-    return {(axes[0], axes[2]) for axes in held}
+    return {_settled(grid, axes) for axes in held}
+
+
+def _settled(grid: Grid, axes: Sequence[int]) -> tuple[int, int]:
+    """A named block's (x, z) columns, one column over when the header sits one column off its
+    data: the named columns then print a statistic (`4.99`, `6.13`) where a millimetre count goes,
+    and exactly one neighbouring window prints whole millimetres (pppra223j7gf, ljcuwdwfr55n)."""
+    if _holds_millimetres(grid, axes, whole=True):
+        return axes[0], axes[2]
+    shifts = [d for d in (-1, 1) if min(axes) + d >= 0
+              and _holds_millimetres(grid, [c + d for c in axes], whole=True)]
+    d = shifts[0] if len(shifts) == 1 else 0
+    return axes[0] + d, axes[2] + d
 
 
 def _body_triples(grid: Grid, taken: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -522,7 +555,34 @@ def _body_triples(grid: Grid, taken: Sequence[tuple[int, int]]) -> list[tuple[in
         if (_holds_millimetres(grid, range(x, x + 3), whole=True) and _negative_somewhere(grid, x)
                 and not _spanned_within(grid, range(x, x + 3))):
             out.append(block)
-    return out
+    # A block of one hemisphere prints no negative x. Beside a block found above, it is one when
+    # the three columns left of it hold what the three left of that block hold (owlax3d66mof:
+    # `L | 12 | 3.34 | x | y | z | R | 38 | -2.13 | x | y | z`, every right x positive).
+    for x in range(3, max(0, grid.width() - 2)):
+        block = (x, x + 2)
+        if any(_overlap(block, other) for other in [*taken, *out]):
+            continue
+        if (_holds_millimetres(grid, range(x, x + 3), whole=True)
+                and not _spanned_within(grid, range(x, x + 3))
+                and any(b[0] >= 3 and b[1] - b[0] == 2 and
+                        [_column_kind(grid, b[0] - j) for j in (1, 2, 3)] ==
+                        [_column_kind(grid, x - j) for j in (1, 2, 3)] for b in out)):
+            out.append(block)
+    return sorted(out)
+
+
+def _column_kind(grid: Grid, col: int) -> str:
+    """What most body cells in a column print: `whole`, `decimal`, `text` or `empty`."""
+    kinds = collections.Counter()
+    for row in grid.body_rows():
+        for placed in row:
+            if placed.col == col and not placed.cell.is_filler:
+                text = placed.cell.text.strip()
+                v = as_number(text)
+                kinds["empty" if not text else "text" if v is None
+                      else "whole" if float(v).is_integer() else "decimal"] += 1
+    kinds.pop("empty", None)
+    return kinds.most_common(1)[0][0] if kinds else "empty"
 
 
 def _spanned_within(grid: Grid, cols: Sequence[int]) -> bool:

@@ -609,3 +609,52 @@ def test_rows_of_packed_triples_under_a_header_are_body():
     grid = grid_module.parse(PACKED_BODY)
     assert {p.row for p in read.header_cells(grid)} == {0, 1}
     assert read.printed_points(grid)[:2] == [(-64.0, -16.0, 12.0), (-63.0, -16.0, 10.0)]
+
+
+def test_a_cell_bracketing_two_peaks_states_both():
+    # mvi7r2dhhfmz Table 1: a region's left and right homologues in one cell.
+    assert read.triples_in("(37, -6, 50) - (-42, -4, 48)") == [(37.0, -6.0, 50.0), (-42.0, -4.0, 48.0)]
+    assert read.triples_in("9.91 [3, 15, 51]") == [(3.0, 15.0, 51.0)]
+
+
+# owlax3d66mof S1 Table 10 (ns-pond catalog, 2026-12-11): two blocks, no header; every x of the
+# right block is positive.
+ONE_HEMISPHERE_BLOCK = (
+    "paraHippo |  |  |  |  |  |  | R | 32 | -2.11 | 33 | -39 | -12\n"
+    "postC | L | 12 | 3.34 | -48 | -3 | 15 | R | 38 | -2.13 | 51 | -15 | 57\n"
+    "preC | L | 68 | 4.15 | -39 | 3 | 18 | R | 49 | -2.12 | 48 | -9 | 60\n"
+    "RolOper | L | 102 | 6.12 | -57 | 3 | 3 |  |  |  |  |  | ")
+
+
+def test_a_block_beside_a_block_like_it_needs_no_negative_x():
+    grid = grid_module.parse(ONE_HEMISPHERE_BLOCK)
+    assert read.coordinate_blocks(grid) == [(4, 6), (10, 12)]
+    assert (33.0, -39.0, -12.0) in read.printed_points(grid)
+
+
+# pppra223j7gf Table 3 (2026-12-11): x | y | z named one column right of the values under them.
+HEADER_ONE_OFF = (
+    "#Side | #^2:Areas | #<3:Coordinates | # | # | #T value*\n"
+    "# | ~ | # | #x | #y | #z | #\n"
+    "R | Rostral anterior cingulate gyrus | 16 | 50 | 12 | 4.99\n"
+    "L | Orbitofrontal cortex | -10 | 50 | -16 | 4.21")
+
+
+def test_a_header_one_column_off_its_values_is_read_where_the_millimetres_are():
+    grid = grid_module.parse(HEADER_ONE_OFF)
+    assert read.coordinate_blocks(grid) == [(2, 4)]
+    assert read.printed_points(grid) == [(16.0, 50.0, 12.0), (-10.0, 50.0, -16.0)]
+
+
+# tnxm67bvypkq Table 3 (2026-12-11): a row one cell short, its values one column left.
+SHORT_ROW = (
+    "#Clusters location | #Voxels | #<3:MNI coordinates | #Pearson r (*)\n"
+    "Cluster 2 | 1009 | x | y | z | \n"
+    "Left insula lobe |  | -36 | 6 | 3 | -.66\n"
+    "Left inferior frontal gyrus (p. Opercularis) | -45 | 9 | 6 | -0.66 | \n"
+    "Left superior medial gyrus |  | -9 | 30 | 30 | -.65")
+
+
+def test_a_row_one_cell_short_is_read_one_column_left():
+    grid = grid_module.parse(SHORT_ROW)
+    assert read.printed_points(grid) == [(-36.0, 6.0, 3.0), (-45.0, 9.0, 6.0), (-9.0, 30.0, 30.0)]
