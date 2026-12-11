@@ -192,6 +192,15 @@ def numbers_in(text: str) -> List[float]:
     return out
 
 
+def _prints_numbers(row: Sequence[Placed]) -> bool:
+    """Whether a row prints a number or a whole triple in a cell, so is no header row.
+
+    A triple packed in one cell (`-64,-16,12`) is no single number; without it, a table of
+    packed coordinates under a marked header was read as all header (jjmbo5oyh6kk).
+    """
+    return any(as_number(p.cell.text) is not None or triples_in(p.cell.text) for p in row)
+
+
 def header_cells(grid: Grid) -> List[Placed]:
     """Header cells, or the leading text rows when the table marks none.
 
@@ -217,7 +226,7 @@ def header_cells(grid: Grid) -> List[Placed]:
         for i, row in enumerate(rows):
             if i in marked_rows or (i - 1) not in marked_rows:
                 continue
-            if any(as_number(p.cell.text) is not None for p in row):
+            if _prints_numbers(row):
                 continue
             if is_section(row, width) or not any(p.cell.text.strip() for p in row):
                 continue
@@ -227,7 +236,7 @@ def header_cells(grid: Grid) -> List[Placed]:
     stand_in = []
     width = grid.width()
     for row in rows[:3]:
-        if any(as_number(p.cell.text) is not None for p in row):
+        if _prints_numbers(row):
             break
         # A banner is not a header. It spans every column, so taking it as one
         # appends its text to every column: `t-value` under a section reading

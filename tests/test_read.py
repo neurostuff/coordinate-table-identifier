@@ -594,3 +594,18 @@ def test_the_header_names_a_block_no_row_fills_and_only_filled_blocks_hold_coord
     assert read.axis_blocks(grid) == [(3, 4, 5), (8, 9, 10), (13, 14, 15)]
     assert read.coordinate_blocks(grid) == [(3, 5), (8, 10)]
     assert read.axis_blocks(grid_module.parse(SPANNED_AXES)) == [(1, 2, 4), (8, 9, 10), (13, 16, 18)]
+
+
+# jjmbo5oyh6kk, Table 1 (ns-pond catalog, 2026-12-11): a body of packed triples under a two-row
+# header. No body cell is a single number, so each row was taken as header under the one above it.
+PACKED_BODY = (
+    "#^2:MNI coordinates | #^2:MNI2TAL coordinates | #<2:Centroid using TMPLS\n"
+    "~ | ~ | #Linear | #Nonlinear\n"
+    "-64,-16,12 | -63,-16,10 | -58,-18,14 (3.29) | -60,-17,13 (3.35)\n"
+    "-60,24,4 | -59,23,5 | -56,19,9 (3.73) | -58,21,7 (4.21)")
+
+
+def test_rows_of_packed_triples_under_a_header_are_body():
+    grid = grid_module.parse(PACKED_BODY)
+    assert {p.row for p in read.header_cells(grid)} == {0, 1}
+    assert read.printed_points(grid)[:2] == [(-64.0, -16.0, 12.0), (-63.0, -16.0, 10.0)]
