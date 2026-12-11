@@ -2,6 +2,7 @@
 
 import pytest
 
+from nspond_tables import grid as grid_module
 from nspond_tables import read, serialize
 
 TABLE = """<table>
@@ -538,3 +539,122 @@ def _table(header, *rows):
 )
 def test_blocks_come_from_the_table_shape_alone(markup, blocks):
     assert _blocks(markup) == blocks
+
+
+# 4cifdvj3yabt, supplementary Table 1 (ns-pond catalog, 2026-12-11), serialised as the audit reads
+# it: three regions side by side, an unmarked x | y | z row, and y, z cells spanning two columns.
+SPANNED_AXES = (
+    "# | #<7:IOG | #<5:LOC | #<8:OFC |  |  |  | \n"
+    " | x | <2:y | <2:z | <2:p | x | y | <2:z | p | <3:x | <2:y | z | <2:p |  |  |  | \n"
+    "TD 01 | -24 | <2:-90 | <2:0 | <2:.001 | -42 | -39 | <2:-15 | .001 | <3:-33 | <2:36 | -15 | <2:.001 |  |  |  | \n"
+    "TD 02 | -36 | <2:-84 | <2:-12 | <2:.001 | -36 | -60 | <2:-21 | .001 | <3:-42 | <2:39 | -12 | <2:.05 |  |  |  | ")
+
+
+def test_an_axis_cell_spanning_two_columns_keeps_its_block_whole():
+    grid = grid_module.parse(SPANNED_AXES)
+    # Read as three columns, the first block was x, y, y: (-24, -90, -90).
+    assert read.coordinate_blocks(grid) == [(1, 4), (8, 10), (13, 18)]
+    assert read.printed_points(grid) == [
+        (-24.0, -90.0, 0.0), (-42.0, -39.0, -15.0), (-33.0, 36.0, -15.0),
+        (-36.0, -84.0, -12.0), (-36.0, -60.0, -21.0), (-42.0, 39.0, -12.0)]
+
+
+# za2ruew2gtou, Table 2 (ns-pond catalog, 2026-12-11): four blocks under an unmarked third header
+# row; a row prints a point only in the blocks it fills, and a block no row fills here is none.
+UNMARKED_BLOCKS = (
+    " | <9:EYES UP | <8:MOUTH UP\n"
+    " |  | <4:ASD | <4:CON | <4:ASD | <4:CON\n"
+    "Brain region | Hemi | x | y | z | Z value | x | y | z | Z value | x | y | z | Z value | x | y | z | Z value\n"
+    "amydala | LH | -24 | -4 | -24 | 3.51 |  |  |  |  |  |  |  |  | -30 | -2 | -20 | 4.9\n"
+    " | RH |  |  |  |  |  |  |  |  |  |  |  |  | 28 | -6 | -16 | 3.18\n"
+    "thalamus pulvinar | RH | 12 | -30 | 6 | 3.03 |  |  |  |  |  |  |  |  |  |  |  | ")
+
+
+def test_every_block_s_points_are_read_from_the_rows_that_fill_it():
+    grid = grid_module.parse(UNMARKED_BLOCKS)
+    assert read.coordinate_blocks(grid) == [(2, 4), (14, 16)]
+    assert read.printed_points(grid) == [(-24.0, -4.0, -24.0), (-30.0, -2.0, -20.0),
+                                         (28.0, -6.0, -16.0), (12.0, -30.0, 6.0)]
+    row = list(grid.body_rows())[0]
+    assert read.block_points(row, (6, 8)) == []  # the CON block, empty on this row
+
+
+# yhkq53c4ukhi, Table 5 (ns-pond catalog): three contrasts side by side; the third names its
+# x, y, z and reports no peak.
+UNFILLED_BLOCK = (
+    "# | #<5:Subordinate>Basic | #<5:Basic>Subordinate | #<5:Abstract>Subordinate/Basic\n"
+    "#Brain regions | #Zmax | #Extent (voxels) | #x | #y | #z | #Zmax | #Extent (voxels) | #x | #y | #z"
+    " | #Zmax | #Extent (voxels) | #x | #y | #z\n"
+    "Middle occipital gyrus (MOG) | 3.20 | 96 | -36 | -88 | 32 |  |  |  |  |  |  |  |  |  | \n"
+    "Angular gyrus |  |  |  |  |  | 3.44 | 120 | -40 | -72 | 50 |  |  |  |  | ")
+
+
+def test_the_header_names_a_block_no_row_fills_and_only_filled_blocks_hold_coordinates():
+    grid = grid_module.parse(UNFILLED_BLOCK)
+    assert read.axis_blocks(grid) == [(3, 4, 5), (8, 9, 10), (13, 14, 15)]
+    assert read.coordinate_blocks(grid) == [(3, 5), (8, 10)]
+    assert read.axis_blocks(grid_module.parse(SPANNED_AXES)) == [(1, 2, 4), (8, 9, 10), (13, 16, 18)]
+
+
+# jjmbo5oyh6kk, Table 1 (ns-pond catalog, 2026-12-11): a body of packed triples under a two-row
+# header. No body cell is a single number, so each row was taken as header under the one above it.
+PACKED_BODY = (
+    "#^2:MNI coordinates | #^2:MNI2TAL coordinates | #<2:Centroid using TMPLS\n"
+    "~ | ~ | #Linear | #Nonlinear\n"
+    "-64,-16,12 | -63,-16,10 | -58,-18,14 (3.29) | -60,-17,13 (3.35)\n"
+    "-60,24,4 | -59,23,5 | -56,19,9 (3.73) | -58,21,7 (4.21)")
+
+
+def test_rows_of_packed_triples_under_a_header_are_body():
+    grid = grid_module.parse(PACKED_BODY)
+    assert {p.row for p in read.header_cells(grid)} == {0, 1}
+    assert read.printed_points(grid)[:2] == [(-64.0, -16.0, 12.0), (-63.0, -16.0, 10.0)]
+
+
+def test_a_cell_bracketing_two_peaks_states_both():
+    # mvi7r2dhhfmz Table 1: a region's left and right homologues in one cell.
+    assert read.triples_in("(37, -6, 50) - (-42, -4, 48)") == [(37.0, -6.0, 50.0), (-42.0, -4.0, 48.0)]
+    assert read.triples_in("9.91 [3, 15, 51]") == [(3.0, 15.0, 51.0)]
+
+
+# owlax3d66mof S1 Table 10 (ns-pond catalog, 2026-12-11): two blocks, no header; every x of the
+# right block is positive.
+ONE_HEMISPHERE_BLOCK = (
+    "paraHippo |  |  |  |  |  |  | R | 32 | -2.11 | 33 | -39 | -12\n"
+    "postC | L | 12 | 3.34 | -48 | -3 | 15 | R | 38 | -2.13 | 51 | -15 | 57\n"
+    "preC | L | 68 | 4.15 | -39 | 3 | 18 | R | 49 | -2.12 | 48 | -9 | 60\n"
+    "RolOper | L | 102 | 6.12 | -57 | 3 | 3 |  |  |  |  |  | ")
+
+
+def test_a_block_beside_a_block_like_it_needs_no_negative_x():
+    grid = grid_module.parse(ONE_HEMISPHERE_BLOCK)
+    assert read.coordinate_blocks(grid) == [(4, 6), (10, 12)]
+    assert (33.0, -39.0, -12.0) in read.printed_points(grid)
+
+
+# pppra223j7gf Table 3 (2026-12-11): x | y | z named one column right of the values under them.
+HEADER_ONE_OFF = (
+    "#Side | #^2:Areas | #<3:Coordinates | # | # | #T value*\n"
+    "# | ~ | # | #x | #y | #z | #\n"
+    "R | Rostral anterior cingulate gyrus | 16 | 50 | 12 | 4.99\n"
+    "L | Orbitofrontal cortex | -10 | 50 | -16 | 4.21")
+
+
+def test_a_header_one_column_off_its_values_is_read_where_the_millimetres_are():
+    grid = grid_module.parse(HEADER_ONE_OFF)
+    assert read.coordinate_blocks(grid) == [(2, 4)]
+    assert read.printed_points(grid) == [(16.0, 50.0, 12.0), (-10.0, 50.0, -16.0)]
+
+
+# tnxm67bvypkq Table 3 (2026-12-11): a row one cell short, its values one column left.
+SHORT_ROW = (
+    "#Clusters location | #Voxels | #<3:MNI coordinates | #Pearson r (*)\n"
+    "Cluster 2 | 1009 | x | y | z | \n"
+    "Left insula lobe |  | -36 | 6 | 3 | -.66\n"
+    "Left inferior frontal gyrus (p. Opercularis) | -45 | 9 | 6 | -0.66 | \n"
+    "Left superior medial gyrus |  | -9 | 30 | 30 | -.65")
+
+
+def test_a_row_one_cell_short_is_read_one_column_left():
+    grid = grid_module.parse(SHORT_ROW)
+    assert read.printed_points(grid) == [(-36.0, 6.0, 3.0), (-45.0, 9.0, 6.0), (-9.0, 30.0, 30.0)]

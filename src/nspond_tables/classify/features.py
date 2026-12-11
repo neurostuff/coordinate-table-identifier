@@ -246,7 +246,7 @@ def vector(text_or_grid, caption: str = "", footer: str = "") -> Dict[str, float
     # The same stand-in the reader uses: 6.6% of coordinate tables write their
     # header in <td>, and reading only marked headers made `Talairach` in a
     # header invisible on every one of them.
-    header_text = " ".join(p.cell.text for p in read._header_cells(grid))
+    header_text = " ".join(p.cell.text for p in read.header_cells(grid))
     f["coord_words_header"] = float(len(COORD_HEADER.findall(header_text)))
 
     # What the candidate triples look like. A peak is whole and unbracketed; an
@@ -316,7 +316,7 @@ def vector(text_or_grid, caption: str = "", footer: str = "") -> Dict[str, float
     body_text = [p.cell.text for row in body_rows for p in row
                  if not p.cell.is_filler and (p.cell.text or "").strip()]
     f["frac_cells_embedded_triple"] = (sum(1 for t in body_text if _whole_triple(t)) / len(body_text)) if body_text else 0.0
-    f["header_triple_cells"] = sum(1 for p in read._header_cells(grid) if _whole_triple(p.cell.text or ""))
+    f["header_triple_cells"] = sum(1 for p in read.header_cells(grid) if _whole_triple(p.cell.text or ""))
     f["frac_cells_interval"] = (sum(1 for t in filled if _INTERVAL.search(t)) / len(filled)) if filled else 0.0
     f["caption_len"] = len(caption or "")
     f["footer_len"] = len(footer or "")
