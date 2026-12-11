@@ -2,6 +2,7 @@
 
 import pytest
 
+from nspond_tables import grid as grid_module
 from nspond_tables import read, serialize
 
 TABLE = """<table>
@@ -538,3 +539,58 @@ def _table(header, *rows):
 )
 def test_blocks_come_from_the_table_shape_alone(markup, blocks):
     assert _blocks(markup) == blocks
+
+
+# 4cifdvj3yabt, supplementary Table 1 (ns-pond catalog, 2026-12-11), serialised as the audit reads
+# it: three regions side by side, an unmarked x | y | z row, and y, z cells spanning two columns.
+SPANNED_AXES = (
+    "# | #<7:IOG | #<5:LOC | #<8:OFC |  |  |  | \n"
+    " | x | <2:y | <2:z | <2:p | x | y | <2:z | p | <3:x | <2:y | z | <2:p |  |  |  | \n"
+    "TD 01 | -24 | <2:-90 | <2:0 | <2:.001 | -42 | -39 | <2:-15 | .001 | <3:-33 | <2:36 | -15 | <2:.001 |  |  |  | \n"
+    "TD 02 | -36 | <2:-84 | <2:-12 | <2:.001 | -36 | -60 | <2:-21 | .001 | <3:-42 | <2:39 | -12 | <2:.05 |  |  |  | ")
+
+
+def test_an_axis_cell_spanning_two_columns_keeps_its_block_whole():
+    grid = grid_module.parse(SPANNED_AXES)
+    # Read as three columns, the first block was x, y, y: (-24, -90, -90).
+    assert read.coordinate_blocks(grid) == [(1, 4), (8, 10), (13, 18)]
+    assert read.printed_points(grid) == [
+        (-24.0, -90.0, 0.0), (-42.0, -39.0, -15.0), (-33.0, 36.0, -15.0),
+        (-36.0, -84.0, -12.0), (-36.0, -60.0, -21.0), (-42.0, 39.0, -12.0)]
+
+
+# za2ruew2gtou, Table 2 (ns-pond catalog, 2026-12-11): four blocks under an unmarked third header
+# row; a row prints a point only in the blocks it fills, and a block no row fills here is none.
+UNMARKED_BLOCKS = (
+    " | <9:EYES UP | <8:MOUTH UP\n"
+    " |  | <4:ASD | <4:CON | <4:ASD | <4:CON\n"
+    "Brain region | Hemi | x | y | z | Z value | x | y | z | Z value | x | y | z | Z value | x | y | z | Z value\n"
+    "amydala | LH | -24 | -4 | -24 | 3.51 |  |  |  |  |  |  |  |  | -30 | -2 | -20 | 4.9\n"
+    " | RH |  |  |  |  |  |  |  |  |  |  |  |  | 28 | -6 | -16 | 3.18\n"
+    "thalamus pulvinar | RH | 12 | -30 | 6 | 3.03 |  |  |  |  |  |  |  |  |  |  |  | ")
+
+
+def test_every_block_s_points_are_read_from_the_rows_that_fill_it():
+    grid = grid_module.parse(UNMARKED_BLOCKS)
+    assert read.coordinate_blocks(grid) == [(2, 4), (14, 16)]
+    assert read.printed_points(grid) == [(-24.0, -4.0, -24.0), (-30.0, -2.0, -20.0),
+                                         (28.0, -6.0, -16.0), (12.0, -30.0, 6.0)]
+    row = list(grid.body_rows())[0]
+    assert read.block_points(row, (6, 8)) == []  # the CON block, empty on this row
+
+
+# yhkq53c4ukhi, Table 5 (ns-pond catalog): three contrasts side by side; the third names its
+# x, y, z and reports no peak.
+UNFILLED_BLOCK = (
+    "# | #<5:Subordinate>Basic | #<5:Basic>Subordinate | #<5:Abstract>Subordinate/Basic\n"
+    "#Brain regions | #Zmax | #Extent (voxels) | #x | #y | #z | #Zmax | #Extent (voxels) | #x | #y | #z"
+    " | #Zmax | #Extent (voxels) | #x | #y | #z\n"
+    "Middle occipital gyrus (MOG) | 3.20 | 96 | -36 | -88 | 32 |  |  |  |  |  |  |  |  |  | \n"
+    "Angular gyrus |  |  |  |  |  | 3.44 | 120 | -40 | -72 | 50 |  |  |  |  | ")
+
+
+def test_the_header_names_a_block_no_row_fills_and_only_filled_blocks_hold_coordinates():
+    grid = grid_module.parse(UNFILLED_BLOCK)
+    assert read.axis_blocks(grid) == [(3, 4, 5), (8, 9, 10), (13, 14, 15)]
+    assert read.coordinate_blocks(grid) == [(3, 5), (8, 10)]
+    assert read.axis_blocks(grid_module.parse(SPANNED_AXES)) == [(1, 2, 4), (8, 9, 10), (13, 16, 18)]

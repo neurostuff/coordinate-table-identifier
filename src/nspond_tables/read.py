@@ -192,7 +192,7 @@ def numbers_in(text: str) -> List[float]:
     return out
 
 
-def _header_cells(grid: Grid) -> List[Placed]:
+def header_cells(grid: Grid) -> List[Placed]:
     """Header cells, or the leading text rows when the table marks none.
 
     Three of the seventeen real coordinate tables in the uncertain band write
@@ -252,7 +252,7 @@ def axis_columns(grid: Grid) -> Optional[Dict[str, int]]:
     needing to know which column is which kind.
     """
     candidates: Dict[str, List[int]] = {a: [] for a in AXES}
-    for placed in _header_cells(grid):
+    for placed in header_cells(grid):
         text = _unmarked(placed.cell.text)
         for axis in AXES:
             if _AXIS[axis].match(text) or _AXIS_SUFFIX[axis].search(text):
@@ -287,7 +287,7 @@ def spanned_axis_columns(grid: Grid) -> Optional[Dict[str, int]]:
     reading is sane, so the columns are only accepted when most rows put three
     numbers there and those numbers fit in a head.
     """
-    for placed in _header_cells(grid):
+    for placed in header_cells(grid):
         if placed.cell.colspan != 3 or not _SPANS_COORDS.search(placed.cell.text):
             continue
         cols = list(placed.cols)
@@ -397,7 +397,7 @@ def coordinate_blocks(grid: Grid) -> list[tuple[int, int]]:
     that print numbers there (`_holds_millimetres`). Empty when the table has none.
     """
     spanned = set()
-    for placed in _header_cells(grid):
+    for placed in header_cells(grid):
         width = placed.cell.colspan
         if width % 3 or not _SPANS_COORDS.search(placed.cell.text):
             continue
@@ -427,6 +427,29 @@ def coordinate_blocks(grid: Grid) -> list[tuple[int, int]]:
     return sorted(triples + [(c, c) for c in packed])
 
 
+def block_points(row: Sequence[Placed], block: tuple[int, int]) -> List[Tuple[float, float, float]]:
+    """The coordinates one body row prints in one of `coordinate_blocks`' blocks.
+
+    A one-column block holds whole triples (`triples_in`); a wider one holds three cells, the x,
+    y and z values, whatever columns each spans. A row that leaves any of the three empty or not
+    a number prints no point there.
+    """
+    first, last = block
+    if first == last:
+        return [t for p in row if p.col == first and not p.cell.is_filler
+                for t in triples_in(p.cell.text)]
+    cells = [p.cell for p in row if first <= p.col <= last]
+    values = [as_number(c.text) for c in cells]
+    return [tuple(values)] if len(values) == 3 and None not in values else []
+
+
+def printed_points(grid: Grid) -> List[Tuple[float, float, float]]:
+    """Every coordinate the table prints: each body row's points in each block, top to bottom."""
+    blocks = coordinate_blocks(grid)
+    return [point for row in grid.body_rows() for block in blocks
+            for point in block_points(row, block)]
+
+
 def _packs_millimetres(grid: Grid, col: int) -> bool:
     """Whether a column's triples read as millimetres: mostly whole, or some 10 or more.
 
@@ -445,27 +468,39 @@ def _overlap(a: tuple[int, int], b: tuple[int, int]) -> bool:
     return a[0] <= b[1] and b[0] <= a[1]
 
 
-def _named_triples(grid: Grid) -> set[tuple[int, int]]:
-    """x, y, z named in adjacent columns of one header row, where the body holds coordinates."""
+def axis_blocks(grid: Grid) -> list[tuple[int, int, int]]:
+    """The x, y and z columns of every block the header names, body aside, left to right.
+
+    x, y and z in adjacent cells of one header row: adjacent cells, not adjacent columns, since
+    an axis cell may span two columns (`x | <2:y | <2:z`, 4cifdvj3yabt's supplement). A block
+    no row fills is still named: a contrast with no peaks prints its header and nothing under it.
+    """
     by_row: dict[int, list[Placed]] = {}
-    for placed in _header_cells(grid):
+    for placed in header_cells(grid):
         by_row.setdefault(placed.row, []).append(placed)
-    out = set()
+    out = []
     for cells in by_row.values():
-        named: dict[str, set[int]] = {axis: set() for axis in AXES}
-        for placed in cells:
-            text = _unmarked(placed.cell.text)
-            for axis in AXES:
-                if _AXIS[axis].match(text) or _AXIS_SUFFIX[axis].search(text):
-                    named[axis].add(placed.col)
-        starts = [x for x in sorted(named["x"]) if x + 1 in named["y"] and x + 2 in named["z"]]
-        held = {x for x in starts if _holds_millimetres(grid, range(x, x + 3))}
-        moved = {x + 1 for x in starts if _holds_millimetres(grid, range(x + 1, x + 4))}
-        # The row is read one column right only when that places every block it names.
-        if len(held) < len(starts) and len(moved) == len(starts):
-            held = moved
-        out |= {(x, x + 2) for x in held}
-    return out
+        cells = sorted(cells, key=lambda p: p.col)
+        named = [next((axis for axis in AXES if _AXIS[axis].match(_unmarked(p.cell.text))
+                       or _AXIS_SUFFIX[axis].search(_unmarked(p.cell.text))), None) for p in cells]
+        out += [tuple(p.col for p in cells[i:i + 3]) for i in range(len(cells) - 2)
+                if named[i:i + 3] == list(AXES)
+                and cells[i + 1].col == cells[i].col + cells[i].cell.colspan
+                and cells[i + 2].col == cells[i + 1].col + cells[i + 1].cell.colspan]
+    return sorted(set(out))
+
+
+def _named_triples(grid: Grid) -> set[tuple[int, int]]:
+    """`axis_blocks` where the body holds coordinates, as (x column, z column)."""
+    starts = axis_blocks(grid)
+    held = {axes for axes in starts if _holds_millimetres(grid, axes)}
+    moved = {tuple(c + 1 for c in axes) for axes in starts
+             if _holds_millimetres(grid, [c + 1 for c in axes])}
+    # A header row placed one column left is read one column right, only when that places
+    # every block it names.
+    if len(held) < len(starts) and len(moved) == len(starts):
+        held = moved
+    return {(axes[0], axes[2]) for axes in held}
 
 
 def _body_triples(grid: Grid, taken: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -475,9 +510,17 @@ def _body_triples(grid: Grid, taken: Sequence[tuple[int, int]]) -> list[tuple[in
         block = (x, x + 2)
         if any(_overlap(block, other) for other in [*taken, *out]):
             continue
-        if _holds_millimetres(grid, range(x, x + 3), whole=True) and _negative_somewhere(grid, x):
+        if (_holds_millimetres(grid, range(x, x + 3), whole=True) and _negative_somewhere(grid, x)
+                and not _spanned_within(grid, range(x, x + 3))):
             out.append(block)
     return out
+
+
+def _spanned_within(grid: Grid, cols: Sequence[int]) -> bool:
+    """Whether a body cell covers two of these columns: they then print fewer than three values,
+    and reading them as x, y, z reads one value twice."""
+    return any(sum(c in placed.cols for c in cols) > 1
+               for row in grid.body_rows() for placed in row)
 
 
 def _negative_somewhere(grid: Grid, col: int) -> bool:
@@ -517,12 +560,12 @@ def _column_header_text(grid: Grid, col: int) -> str:
     A column under `#<3:MNI coordinates` and `#x` belongs to both, and the unit
     or the statistic name usually sits in the outer one.
 
-    Uses the same stand-in as `_header_cells`, so a table whose header is
+    Uses the same stand-in as `header_cells`, so a table whose header is
     written in <td> still has one. Reading only marked headers meant the
     statistic named in `T-stat` was invisible on exactly those tables.
     """
     parts = []
-    for placed in _header_cells(grid):
+    for placed in header_cells(grid):
         if col in placed.cols and placed.cell.text.strip():
             parts.append(placed.cell.text.strip())
     return " ".join(parts)
