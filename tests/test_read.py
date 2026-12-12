@@ -611,10 +611,52 @@ def test_rows_of_packed_triples_under_a_header_are_body():
     assert read.printed_points(grid)[:2] == [(-64.0, -16.0, 12.0), (-63.0, -16.0, 10.0)]
 
 
-def test_a_cell_bracketing_two_peaks_states_both():
+def test_a_cell_bracketing_two_peaks_states_both_under_a_coordinate_header():
     # mvi7r2dhhfmz Table 1: a region's left and right homologues in one cell.
-    assert read.triples_in("(37, -6, 50) - (-42, -4, 48)") == [(37.0, -6.0, 50.0), (-42.0, -4.0, 48.0)]
-    assert read.triples_in("9.91 [3, 15, 51]") == [(3.0, 15.0, 51.0)]
+    both = [(37.0, -6.0, 50.0), (-42.0, -4.0, 48.0)]
+    assert read.triples_in("(37, -6, 50) - (-42, -4, 48)", pairs=True) == both
+    assert read.triples_in("(37, -6, 50) - (-42, -4, 48)") == both[:1]
+    assert read.triples_in("9.91 [3, 15, 51]", pairs=True) == [(3.0, 15.0, 51.0)]
+    # djsz4epf3gou Table 6: the right hemisphere has no peak.
+    assert read.triples_in("10.6(-50,-63,22)/-999.0(0,0,0)", pairs=True) == [(-50.0, -63.0, 22.0)]
+    # e2gjqvtz7aew Table 4: a range of CIELab colours, not two peaks.
+    assert read.triples_in("[0.06, 0.27, 0.10] - [39.91, 30.23, 22.10]", pairs=True) == [
+        (0.06, 0.27, 0.1)]
+    # 6v5wtugz3ciu Table 2: a seasonal ARIMA order.
+    assert read.triples_in("(5,1,0) × (0,1,0)12", pairs=True) == [(5.0, 1.0, 0.0)]
+    # 7a4yl5xh7smm Table 2: intervals written with decimal commas.
+    assert read.triples_in("0 [0; 2,1]; 0 [0; 1,7]", pairs=True) == [(0.0, 2.0, 1.0)]
+
+
+# hicjywmgqkac Table 2 and dbean32jo3pv Table 2 (2026-12-11): pairs of bracketed triples under a
+# header naming coordinates, and a model's hyperparameters under one that does not.
+PAIRS_UNDER_MNI = (
+    "#Area | #volume (cc) | #MNI (x, y, z)\n"
+    "Sub-Gyral | 1.6/1.6 | (-38, -70, -4)/(54, -46, -8)\n"
+    "Middle Temporal Gyrus | 5.4/4.0 | (-58, -42, -4)/(54, -46, -12)")
+HYPERPARAMETERS = (
+    "#Hyperparameter | #Values\n"
+    "Kernel sizes | (2, 3, 3), (2, 5, 5), (3, 8, 8)\n"
+    "Strides | (1, 2, 2), (2, 3, 3), (3, 5, 5)")
+
+
+def test_pairs_are_read_only_under_a_header_naming_coordinates():
+    assert read.printed_points(grid_module.parse(PAIRS_UNDER_MNI)) == [
+        (-38.0, -70.0, -4.0), (54.0, -46.0, -8.0), (-58.0, -42.0, -4.0), (54.0, -46.0, -12.0)]
+    assert len(read.extract(PAIRS_UNDER_MNI).points) == 4
+    assert len(read.printed_points(grid_module.parse(HYPERPARAMETERS))) <= 2
+
+
+# s2p276vspvr4 S1 Table 5 (2026-12-11): a row one cell short under side-by-side blocks puts a
+# cluster size where x is.
+CLUSTER_SIZE_AS_X = (
+    "#Region | #x | #y | #z | #Max Z | #Voxels | #x | #y | #z | #Max Z | #Voxels\n"
+    "VMPFC | 0 | 50 | -6 | 10.81 | 981 | -2 | 54 | -6 | 3.06 | 138\n"
+    "Precuneus | 4 | -42 | 26 | 6.28 | 4743 | 1366 | -6 | -58 | 8.39 | 6396")
+
+
+def test_a_block_point_outside_a_head_is_none():
+    assert (1366.0, -6.0, -58.0) not in read.printed_points(grid_module.parse(CLUSTER_SIZE_AS_X))
 
 
 # owlax3d66mof S1 Table 10 (ns-pond catalog, 2026-12-11): two blocks, no header; every x of the
@@ -658,3 +700,53 @@ SHORT_ROW = (
 def test_a_row_one_cell_short_is_read_one_column_left():
     grid = grid_module.parse(SHORT_ROW)
     assert read.printed_points(grid) == [(-36.0, 6.0, 3.0), (-45.0, 9.0, 6.0), (-9.0, 30.0, 30.0)]
+
+
+def test_in_prose_only_the_first_bracketed_triple_is_read():
+    text = "stimuli either moderately (47,5 °C, 6 s) or mildly (45,5 °C, 6 s)"
+    assert read.triples_in(text, pairs=True) == [(47.0, 5.0, 6.0)]
+    assert read.triples_in("5.6 (-33, -55, -16)/6.3 (36, -56, -16)", pairs=True) == [
+        (-33.0, -55.0, -16.0), (36.0, -56.0, -16.0)]
+
+
+# 4ursrs45vjit S1 Table 4 (2026-12-11): every cell spans two columns, so the x, y, z block is
+# five columns wide; its rows end in an empty cell.
+TWO_COLUMN_CELLS = (
+    "#REGION | #<2:BA | #<2:Voxels | #<2:X | #<2:Y | #<2:Z | #<2:F- value | #<3:η ²\n"
+    "<2:ICU | <2: | <2: | <2: | <2: | <2: | <2: |  | \n"
+    "<2:R precuneus | <2:7 | <2:27 | <2:17 | <2:-76 | <2:47 | <2:20.161 | 0.180 | \n"
+    "Feedback | <2: | <2: | <2: | <2: | <2: | <2: | <3:\n"
+    "R superior frontal gyrus | <2:6 | <2:177 | <2:6 | <2:8 | <2:62 | <2:41.424 | <3:0.310")
+
+
+def test_a_short_row_is_not_shifted_by_half_a_cell():
+    grid = grid_module.parse(TWO_COLUMN_CELLS)
+    assert (27.0, 17.0, -76.0) not in read.printed_points(grid)
+
+
+# yijphkvvhclv Table 3 (2026-12-11): cells span two columns and the values sit one column left of
+# x | y | z.
+TWO_COLUMN_CELLS_LEFT = (
+    "#Regions | #BA | #Side | #<2:z-score | #<2:x | #<2:y | #z\n"
+    "Middle frontal gyrus | 9 | L | 5.33 | <2:-40 | <2:16 | <2:32\n"
+    "Superior frontal gyrus | 6 | L | 5.20 | <2:-12 | <2:-8 | <2:64")
+
+
+def test_a_row_of_two_column_cells_one_column_left_is_read_there():
+    grid = grid_module.parse(TWO_COLUMN_CELLS_LEFT)
+    assert read.printed_points(grid) == [(-40.0, 16.0, 32.0), (-12.0, -8.0, 64.0)]
+
+
+# te3ohim2elrh Table 1 (2026-12-11): coordinates in half millimetres, header where they are.
+HALF_MILLIMETRES = (
+    " |  |  | <4:Left | <4:Right\n"
+    "Case | Space | ACPC length | x | y | z | PC | x | y | z | PC\n"
+    "\\#1 | MNI | dna | -10 | -19 | -3 | dna | 12 | -19.5 | -2.5 | dna\n"
+    " | MNI/MCP | 25.5 | -10 | -7.5 | 2.5 | 5 | 12 | -8 | 0 | 5\n"
+    " | Native/MCP | 25.5 | -12.5 | -5.5 | 3 | 7 | 14 | -7 | 1.0 | 5.5")
+
+
+def test_half_millimetres_under_a_header_are_read_where_the_header_puts_them():
+    points = read.printed_points(grid_module.parse(HALF_MILLIMETRES))
+    assert (12.0, -19.5, -2.5) in points and (5.0, 12.0, -8.0) not in points
+
